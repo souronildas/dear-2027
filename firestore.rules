@@ -1,0 +1,227 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net — default deny all paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable validation primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 8 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidToken(token) {
+      return token is string && token.size() >= 24 && token.size() <= 64 && token.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCode(code) {
+      return code is string && code.size() >= 16 && code.size() <= 64 && code.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidOptionalAuthor(data) {
+      return !('authorUid' in data) ||
+        data.authorUid == null ||
+        (isSignedIn() && data.authorUid is string && data.authorUid == request.auth.uid && data.authorUid.size() <= 128);
+    }
+
+    // Entity blueprint validators
+    function isValidWish(data) {
+      return data.keys().hasAll([
+          'displayName',
+          'message',
+          'isAnonymous',
+          'isPublic',
+          'constellation',
+          'starX',
+          'starY',
+          'brightness',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'displayName',
+          'message',
+          'isAnonymous',
+          'isPublic',
+          'constellation',
+          'starX',
+          'starY',
+          'brightness',
+          'authorUid',
+          'createdAt'
+        ]) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+        data.message is string && data.message.size() >= 3 && data.message.size() <= 300 &&
+        data.isAnonymous is bool &&
+        data.isPublic is bool &&
+        data.constellation is string && data.constellation in ['hope', 'peace', 'love', 'courage', 'wonder', 'growth'] &&
+        data.starX is number && data.starX >= 5 && data.starX <= 95 &&
+        data.starY is number && data.starY >= 8 && data.starY <= 92 &&
+        data.brightness is number && data.brightness >= 0.5 && data.brightness <= 1.0 &&
+        data.createdAt is timestamp &&
+        isValidOptionalAuthor(data);
+    }
+
+    function isValidFutureLetter(data, token) {
+      return data.keys().hasAll([
+          'name',
+          'hopes',
+          'goals',
+          'promise',
+          'tokenHash',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name',
+          'hopes',
+          'goals',
+          'promise',
+          'openDate',
+          'tokenHash',
+          'authorUid',
+          'createdAt'
+        ]) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.hopes is string && data.hopes.size() >= 5 && data.hopes.size() <= 1500 &&
+        data.goals is string && data.goals.size() >= 5 && data.goals.size() <= 1500 &&
+        data.promise is string && data.promise.size() >= 5 && data.promise.size() <= 1000 &&
+        (!('openDate' in data) || (data.openDate is string && (data.openDate == '' || data.openDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))) &&
+        data.tokenHash is string && data.tokenHash == token && isValidToken(data.tokenHash) &&
+        data.createdAt is timestamp &&
+        isValidOptionalAuthor(data);
+    }
+
+    function isValidSecretMessage(data, code) {
+      return data.keys().hasAll([
+          'senderName',
+          'recipientName',
+          'isAnonymous',
+          'message',
+          'accessCode',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'senderName',
+          'recipientName',
+          'isAnonymous',
+          'message',
+          'accessCode',
+          'createdAt'
+        ]) &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80 &&
+        data.recipientName is string && data.recipientName.size() <= 80 &&
+        data.isAnonymous is bool &&
+        data.message is string && data.message.size() >= 5 && data.message.size() <= 1500 &&
+        data.accessCode is string && data.accessCode == code && isValidCode(data.accessCode) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidJourney(data) {
+      return data.keys().hasAll([
+          'visitorName',
+          'journeyKey',
+          'personalWish',
+          'goals',
+          'isPublic',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'visitorName',
+          'journeyKey',
+          'personalWish',
+          'goals',
+          'isPublic',
+          'authorUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.visitorName is string && data.visitorName.size() >= 1 && data.visitorName.size() <= 80 &&
+        data.journeyKey is string && data.journeyKey in ['peaceful', 'ambitious', 'love', 'adventure', 'learning', 'fresh-start'] &&
+        data.personalWish is string && data.personalWish.size() <= 300 &&
+        data.goals is list && data.goals.size() <= 6 && (data.goals.size() == 0 || (data.goals[0] is string && data.goals[0].size() <= 120)) &&
+        data.isPublic is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        isValidOptionalAuthor(data);
+    }
+
+    // 1. Shared Wish Constellation — public reads for public wishes, validated anonymous or signed-in creates
+    match /wishes/{wishId} {
+      allow get: if isValidId(wishId) && existing().isPublic == true;
+      allow list: if resource.data.isPublic == true;
+      allow create: if isValidId(wishId) &&
+        isValidWish(incoming()) &&
+        incoming().isPublic == true &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isSignedIn() &&
+        isValidId(wishId) &&
+        existing().authorUid != null &&
+        existing().authorUid == request.auth.uid;
+    }
+
+    // 2. Letters to Future Self — capability token access only; listing restricted to signed-in owner
+    match /future_letters/{token} {
+      allow get: if isValidToken(token);
+      allow list: if isSignedIn() && resource.data.authorUid == request.auth.uid;
+      allow create: if isValidToken(token) &&
+        isValidFutureLetter(incoming(), token) &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isSignedIn() &&
+        isValidToken(token) &&
+        existing().authorUid != null &&
+        existing().authorUid == request.auth.uid;
+    }
+
+    // 3. Secret Messages — capability code access only; no list queries permitted
+    match /secret_messages/{code} {
+      allow get: if isValidCode(code);
+      allow list: if false;
+      allow create: if isValidCode(code) &&
+        isValidSecretMessage(incoming(), code) &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 4. Personalized Journeys — public snapshot by direct ID or private owner CRUD
+    match /journeys/{journeyId} {
+      allow get: if isValidId(journeyId) &&
+        (existing().isPublic == true || (isSignedIn() && existing().authorUid != null && existing().authorUid == request.auth.uid));
+      allow list: if isSignedIn() && resource.data.authorUid == request.auth.uid;
+      allow create: if isValidId(journeyId) &&
+        isValidJourney(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() &&
+        isValidId(journeyId) &&
+        isValidJourney(incoming()) &&
+        existing().authorUid != null &&
+        existing().authorUid == request.auth.uid &&
+        incoming().authorUid == existing().authorUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['journeyKey', 'personalWish', 'goals', 'isPublic', 'updatedAt']);
+      allow delete: if isSignedIn() &&
+        isValidId(journeyId) &&
+        existing().authorUid != null &&
+        existing().authorUid == request.auth.uid;
+    }
+  }
+}

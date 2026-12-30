@@ -1,0 +1,249 @@
+{
+  "entities": {
+    "Wish": {
+      "title": "Wish",
+      "description": "A public New Year wish shining as a star in the shared 2027 constellation.",
+      "type": "object",
+      "properties": {
+        "displayName": {
+          "type": "string",
+          "description": "Author display name or Anonymous.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "message": {
+          "type": "string",
+          "description": "The wish text for 2027.",
+          "minLength": 3,
+          "maxLength": 300
+        },
+        "isAnonymous": {
+          "type": "boolean",
+          "description": "Whether the wish was submitted anonymously."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Always true for public constellation wishes."
+        },
+        "constellation": {
+          "type": "string",
+          "description": "Celestial theme group for star placement.",
+          "enum": ["hope", "peace", "love", "courage", "wonder", "growth"]
+        },
+        "starX": {
+          "type": "number",
+          "description": "Horizontal coordinate percentage (5 to 95)."
+        },
+        "starY": {
+          "type": "number",
+          "description": "Vertical coordinate percentage (8 to 92)."
+        },
+        "brightness": {
+          "type": "number",
+          "description": "Visual luminance factor (0.5 to 1.0)."
+        },
+        "authorUid": {
+          "type": "string",
+          "description": "Optional Firebase Auth UID if signed in, otherwise null."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when wish was created."
+        }
+      },
+      "required": [
+        "displayName",
+        "message",
+        "isAnonymous",
+        "isPublic",
+        "constellation",
+        "starX",
+        "starY",
+        "brightness",
+        "createdAt"
+      ]
+    },
+    "FutureLetter": {
+      "title": "FutureLetter",
+      "description": "A private letter written to the visitor's future self, retrievable by an unguessable token.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Author name.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "hopes": {
+          "type": "string",
+          "description": "Hopes for 2027.",
+          "minLength": 5,
+          "maxLength": 1500
+        },
+        "goals": {
+          "type": "string",
+          "description": "Goals for 2027.",
+          "minLength": 5,
+          "maxLength": 1500
+        },
+        "promise": {
+          "type": "string",
+          "description": "Personal promise for 2027.",
+          "minLength": 5,
+          "maxLength": 1000
+        },
+        "openDate": {
+          "type": "string",
+          "description": "Optional YYYY-MM-DD future opening date chosen by the writer.",
+          "maxLength": 10,
+          "pattern": "^$|^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "tokenHash": {
+          "type": "string",
+          "description": "Public document identifier matching the private access token.",
+          "minLength": 24,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorUid": {
+          "type": "string",
+          "description": "Optional Firebase Auth UID if signed in."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the letter was sealed."
+        }
+      },
+      "required": [
+        "name",
+        "hopes",
+        "goals",
+        "promise",
+        "tokenHash",
+        "createdAt"
+      ]
+    },
+    "SecretMessage": {
+      "title": "SecretMessage",
+      "description": "A secret New Year note shared via an unguessable link code.",
+      "type": "object",
+      "properties": {
+        "senderName": {
+          "type": "string",
+          "description": "Sender name or Anonymous.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "recipientName": {
+          "type": "string",
+          "description": "Optional recipient name.",
+          "maxLength": 80
+        },
+        "isAnonymous": {
+          "type": "boolean",
+          "description": "Whether the sender chose to remain anonymous."
+        },
+        "message": {
+          "type": "string",
+          "description": "The secret message body.",
+          "minLength": 5,
+          "maxLength": 1500
+        },
+        "accessCode": {
+          "type": "string",
+          "description": "Unique random access code matching document ID.",
+          "minLength": 16,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when sealed."
+        }
+      },
+      "required": [
+        "senderName",
+        "recipientName",
+        "isAnonymous",
+        "message",
+        "accessCode",
+        "createdAt"
+      ]
+    },
+    "Journey": {
+      "title": "Journey",
+      "description": "A personalized 2027 journey choice and suggested intentions saved by a visitor.",
+      "type": "object",
+      "properties": {
+        "visitorName": {
+          "type": "string",
+          "description": "Visitor name.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "journeyKey": {
+          "type": "string",
+          "description": "Chosen theme key for 2027.",
+          "enum": ["peaceful", "ambitious", "love", "adventure", "learning", "fresh-start"]
+        },
+        "personalWish": {
+          "type": "string",
+          "description": "Optional personal wish tied to this journey.",
+          "maxLength": 300
+        },
+        "goals": {
+          "type": "array",
+          "description": "Up to 6 selected goals for this journey."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Whether journey snapshot is readable by direct link."
+        },
+        "authorUid": {
+          "type": "string",
+          "description": "Optional Firebase Auth UID if signed in."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when saved."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when updated."
+        }
+      },
+      "required": [
+        "visitorName",
+        "journeyKey",
+        "personalWish",
+        "goals",
+        "isPublic",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/wishes/{wishId}": {
+      "schema": { "$ref": "#/entities/Wish" },
+      "description": "Public wishes appearing as glowing stars in the shared 2027 constellation."
+    },
+    "/future_letters/{token}": {
+      "schema": { "$ref": "#/entities/FutureLetter" },
+      "description": "Private future-self letters indexed by unguessable capability tokens."
+    },
+    "/secret_messages/{code}": {
+      "schema": { "$ref": "#/entities/SecretMessage" },
+      "description": "Shareable secret New Year notes indexed by unguessable random codes."
+    },
+    "/journeys/{journeyId}": {
+      "schema": { "$ref": "#/entities/Journey" },
+      "description": "Personalized 2027 journey selections and intentions."
+    }
+  }
+}

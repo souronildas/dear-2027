@@ -1,0 +1,6 @@
+{
+  "name": "DEAR 2027",
+  "description": "A new chapter. A thousand possibilities. One beautiful beginning. An immersive, cinematic New Year experience to reflect on 2026, write letters to your future self, share wishes in a living constellation, send secret messages, and craft shareable memory cards.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
