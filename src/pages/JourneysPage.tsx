@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowRight, Check, Loader2 } from 'lucide-react';
 import { JOURNEYS } from '../data/content.ts';
 import { saveJourney } from '../services/sanctuaryApi.ts';
+import { readLocalJson, STORAGE_KEYS, writeLocalJson } from '../utils/storage.ts';
 import type { JourneyKey } from '../types/index.ts';
 
 interface JourneysPageProps {
@@ -13,6 +14,13 @@ interface JourneysPageProps {
   onNavigate: (path: string) => void;
 }
 
+interface StoredJourneyState {
+  journeyKey?: JourneyKey;
+  checkedGoals?: Record<string, boolean>;
+  lastSavedId?: string;
+  lastSavedAt?: string;
+}
+
 export function JourneysPage({
   selectedJourney,
   visitorName,
@@ -20,42 +28,64 @@ export function JourneysPage({
   onSelectJourney,
   onNavigate,
 }: JourneysPageProps) {
+  const initialStored = readLocalJson<StoredJourneyState>(STORAGE_KEYS.journey, {});
   const [activeKey, setActiveKey] = useState<JourneyKey>(selectedJourney);
-  const [checkedGoals, setCheckedGoals] = useState<Record<string, boolean>>({});
+  const [checkedGoals, setCheckedGoals] = useState<Record<string, boolean>>(
+    initialStored.checkedGoals && typeof initialStored.checkedGoals === 'object'
+      ? initialStored.checkedGoals
+      : {},
+  );
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const savingRef = useRef(false);
 
   const journey = JOURNEYS.find((j) => j.key === activeKey) || JOURNEYS[0];
 
   const handleChoose = (key: JourneyKey) => {
     setActiveKey(key);
     onSelectJourney(key);
+    const current = readLocalJson<StoredJourneyState>(STORAGE_KEYS.journey, {});
+    writeLocalJson(STORAGE_KEYS.journey, { ...current, journeyKey: key });
     setSavedNotice(false);
     setError(null);
   };
 
   const toggleGoal = (goal: string) => {
-    setCheckedGoals((prev) => ({ ...prev, [goal]: !prev[goal] }));
+    setCheckedGoals((prev) => {
+      const next = { ...prev, [goal]: !prev[goal] };
+      const current = readLocalJson<StoredJourneyState>(STORAGE_KEYS.journey, {});
+      writeLocalJson(STORAGE_KEYS.journey, { ...current, journeyKey: activeKey, checkedGoals: next });
+      return next;
+    });
     setSavedNotice(false);
   };
 
   const handleSaveJourney = async () => {
+    if (savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     setError(null);
     setSavedNotice(false);
     const chosenGoals = journey.suggestedGoals.filter((g) => checkedGoals[g]).slice(0, 6);
     try {
-      await saveJourney({
+      const saved = await saveJourney({
         visitorName: visitorName.trim() || 'Traveler',
         journeyKey: journey.key,
         personalWish: personalWish.trim().slice(0, 300),
         goals: chosenGoals.length > 0 ? chosenGoals : journey.suggestedGoals.slice(0, 3),
       });
+      writeLocalJson(STORAGE_KEYS.journey, {
+        journeyKey: journey.key,
+        checkedGoals,
+        lastSavedId: saved.id,
+        lastSavedAt: new Date().toISOString(),
+      });
       setSavedNotice(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save your journey right now.');
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -151,10 +181,18 @@ export function JourneysPage({
                 })}
               </div>
 
-              {error && <p role="alert" className="mt-3 text-sm text-[#7D3A2D]">{error}</p>}
-              {savedNotice && (
-                <p className="mt-3 text-sm font-medium text-[#4F6D48]">
-                  Your 2027 journey has been saved.
+              {error && (
+                <p
+                  role="alert"
+                  className="mt-3 rounded-xl border border-[#C27364]/40 bg-[#F4E1DC] px-4 py-2.5 text-sm text-[#7D3A2D]"
+                >
+                  {error}
+                </p>
+              )}
+              {savedNotice && !error && (
+                <p className="mt-3 inline-flex items-center gap-1.5 text-sm font-medium text-[#4F6D48]">
+                  <Check className="h-4 w-4" />
+                  Your 2027 journey is saved.
                 </p>
               )}
 

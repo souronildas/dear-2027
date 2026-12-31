@@ -1,6 +1,6 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
-import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
+import { getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
@@ -18,47 +18,52 @@ export enum OperationType {
   WRITE = 'write',
 }
 
-export interface FirestoreErrorInfo {
-  error: string;
-  operationType: OperationType;
-  path: string | null;
-  authInfo: {
-    userId?: string | null;
-    email?: string | null;
-    emailVerified?: boolean | null;
-    isAnonymous?: boolean | null;
-    tenantId?: string | null;
-    providerInfo?: {
-      providerId?: string | null;
-      email?: string | null;
-    }[];
-  };
+function getFriendlyFirestoreMessage(error: unknown, operationType: OperationType): string {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  const raw = error instanceof Error ? error.message : String(error);
+
+  if (code === 'permission-denied' || raw.includes('insufficient permissions')) {
+    return operationType === OperationType.GET || operationType === OperationType.LIST
+      ? 'We could not access this saved item. Please check the link and try again.'
+      : 'Saving was blocked by database permissions. Please check your entries and try again.';
+  }
+  if (
+    code === 'unavailable' ||
+    raw.toLowerCase().includes('offline') ||
+    raw.toLowerCase().includes('network')
+  ) {
+    return 'You appear to be offline or the database could not be reached. Please check your connection and try again.';
+  }
+  if (code === 'deadline-exceeded') {
+    return 'The connection timed out while saving. Please try again.';
+  }
+  if (code === 'resource-exhausted') {
+    return 'Too many requests right now. Please pause briefly and try again.';
+  }
+  if (code === 'invalid-argument') {
+    return 'Some of the entered details could not be saved. Please review your text and try again.';
+  }
+  return 'We could not save this right now. Please check your connection and try again.';
 }
 
+/**
+ * Logs only non-PII diagnostic context and throws a clean user-safe error message.
+ * Never exposes emails, user IDs, provider details, or API keys.
+ */
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
   path: string | null,
 ): never {
-  const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email,
-        })) || [],
-    },
-    operationType,
-    path,
-  };
-  console.error('Firestore Error:', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || 'unknown')
+      : 'unknown';
+  console.error('Database operation failed:', { operationType, code, hasPath: Boolean(path) });
+  throw new Error(getFriendlyFirestoreMessage(error, operationType));
 }
 
 export async function signInWithGoogle() {
@@ -67,18 +72,4 @@ export async function signInWithGoogle() {
 
 export async function logOut() {
   return signOut(auth);
-}
-
-async function testConnection() {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
-  }
-}
-
-if (typeof window !== 'undefined') {
-  testConnection();
 }

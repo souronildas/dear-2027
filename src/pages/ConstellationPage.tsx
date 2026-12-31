@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Loader2, RefreshCw, Shuffle, X } from 'lucide-react';
 import type { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore';
@@ -11,7 +11,7 @@ interface ConstellationPageProps {
   onWishSaved?: (wishText: string) => void;
 }
 
-const PAGE_SIZE = 20;
+const PAGE_SIZE = 60;
 
 export function ConstellationPage({ defaultName, onWishSaved }: ConstellationPageProps) {
   const [wishes, setWishes] = useState<WishRecord[]>([]);
@@ -33,6 +33,7 @@ export function ConstellationPage({ defaultName, onWishSaved }: ConstellationPag
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitSuccess, setSubmitSuccess] = useState<string | null>(null);
+  const submittingRef = useRef(false);
 
   const loadInitial = useCallback(async () => {
     setLoading(true);
@@ -82,12 +83,14 @@ export function ConstellationPage({ defaultName, onWishSaved }: ConstellationPag
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
     setSubmitError(null);
     setSubmitSuccess(null);
     if (message.trim().length < 3) {
       setSubmitError('Please write a wish of at least 3 characters.');
       return;
     }
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       const created = await submitWish({
@@ -96,16 +99,17 @@ export function ConstellationPage({ defaultName, onWishSaved }: ConstellationPag
         isAnonymous,
         constellation,
       });
-      setWishes((prev) => [created, ...prev]);
+      setWishes((prev) => [created, ...prev.filter((w) => w.id !== created.id)]);
       setTotalCount((c) => c + 1);
       onWishSaved?.(created.message);
       setMessage('');
       setShowForm(false);
       setSelectedWish(created);
-      setSubmitSuccess('Your star is now shining in the 2027 constellation.');
+      setSubmitSuccess('Your star is saved to the shared 2027 constellation.');
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : 'Unable to save your wish right now.');
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };

@@ -3,8 +3,8 @@ import { z } from 'zod';
 
 const BLOCKED_PATTERNS: RegExp[] = [
   /\b(fuck|shit|bitch|asshole|cunt|nigger|faggot|kike|slut|whore|kill yourself|kys)\b/i,
-  /(https?:\/\/\S+){2,}/i,
-  /(.)\1{10,}/i,
+  /(https?:\/\/\S+\s*){3,}/i,
+  /([a-z0-9])\1{11,}/i,
 ];
 
 export const CONSTELLATIONS = [

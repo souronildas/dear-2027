@@ -1,9 +1,29 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { motion } from 'framer-motion';
 import { Check, Copy, Loader2, Lock, Send } from 'lucide-react';
 import { createSecretMessage, fetchSecretMessageByCode } from '../services/sanctuaryApi.ts';
 import { AntiqueBookSheet } from '../components/AntiqueBookSheet.tsx';
+import {
+  readLocalJson,
+  removeLocalKey,
+  STORAGE_KEYS,
+  writeLocalJson,
+} from '../utils/storage.ts';
 import type { SecretMessageRecord } from '../types/index.ts';
+
+interface LocalSecretSummary {
+  accessCode: string;
+  recipientName: string;
+  isAnonymous: boolean;
+  createdAt: string;
+}
+
+interface SecretDraft {
+  senderName?: string;
+  recipientName?: string;
+  isAnonymous?: boolean;
+  message?: string;
+}
 
 interface SecretsPageProps {
   codeParam: string | null;
@@ -12,19 +32,32 @@ interface SecretsPageProps {
 }
 
 export function SecretsPage({ codeParam, defaultName, onNavigate }: SecretsPageProps) {
-  const [senderName, setSenderName] = useState(defaultName);
-  const [recipientName, setRecipientName] = useState('');
-  const [isAnonymous, setIsAnonymous] = useState(true);
-  const [message, setMessage] = useState('');
+  const initialDraft = readLocalJson<SecretDraft>(STORAGE_KEYS.secretDraft, {});
+  const [senderName, setSenderName] = useState(initialDraft.senderName || defaultName);
+  const [recipientName, setRecipientName] = useState(initialDraft.recipientName || '');
+  const [isAnonymous, setIsAnonymous] = useState(
+    typeof initialDraft.isAnonymous === 'boolean' ? initialDraft.isAnonymous : true,
+  );
+  const [message, setMessage] = useState(initialDraft.message || '');
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<SecretMessageRecord | null>(null);
   const [copied, setCopied] = useState(false);
+  const [sentHistory, setSentHistory] = useState<LocalSecretSummary[]>(() =>
+    readLocalJson<LocalSecretSummary[]>(STORAGE_KEYS.secretHistory, []),
+  );
+  const submittingRef = useRef(false);
 
   const [loaded, setLoaded] = useState<SecretMessageRecord | null>(null);
   const [loadingCode, setLoadingCode] = useState(false);
   const [revealed, setRevealed] = useState(false);
+
+  useEffect(() => {
+    if (codeParam || created) return;
+    if (!senderName && !recipientName && !message) return;
+    writeLocalJson(STORAGE_KEYS.secretDraft, { senderName, recipientName, isAnonymous, message });
+  }, [senderName, recipientName, isAnonymous, message, codeParam, created]);
 
   useEffect(() => {
     if (!codeParam) {
@@ -52,12 +85,14 @@ export function SecretsPage({ codeParam, defaultName, onNavigate }: SecretsPageP
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
     setError(null);
     if (message.trim().length < 5) {
       setError('Please write a message of at least 5 characters.');
       return;
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       const saved = await createSecretMessage({
@@ -66,10 +101,23 @@ export function SecretsPage({ codeParam, defaultName, onNavigate }: SecretsPageP
         isAnonymous,
         message: message.trim(),
       });
+      removeLocalKey(STORAGE_KEYS.secretDraft);
+      const entry: LocalSecretSummary = {
+        accessCode: saved.accessCode,
+        recipientName: saved.recipientName,
+        isAnonymous: saved.isAnonymous,
+        createdAt: new Date().toISOString(),
+      };
+      setSentHistory((prev) => {
+        const updated = [entry, ...prev.filter((item) => item.accessCode !== saved.accessCode)].slice(0, 15);
+        writeLocalJson(STORAGE_KEYS.secretHistory, updated);
+        return updated;
+      });
       setCreated(saved);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to seal your message right now.');
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -213,6 +261,7 @@ export function SecretsPage({ codeParam, defaultName, onNavigate }: SecretsPageP
               setCreated(null);
               setMessage('');
               setRecipientName('');
+              removeLocalKey(STORAGE_KEYS.secretDraft);
             }}
             className="mt-8 min-h-[44px] text-sm text-[#6B5B51] hover:text-[#2E241E]"
           >
@@ -321,6 +370,30 @@ export function SecretsPage({ codeParam, defaultName, onNavigate }: SecretsPageP
           {submitting ? 'Sealing Message...' : 'Generate secret link'}
         </button>
       </form>
+
+      {sentHistory.length > 0 && (
+        <div className="mt-10 border-t border-[#6E5A44]/12 pt-7">
+          <h2 className="font-display text-xl text-[#2E241E]">Links created on this device</h2>
+          <p className="mt-1 text-xs text-[#6B5B51]">
+            Saved locally so you can reopen or share them again after refreshing.
+          </p>
+          <div className="mt-3 divide-y divide-[#6E5A44]/12">
+            {sentHistory.map((item) => (
+              <button
+                key={item.accessCode}
+                type="button"
+                onClick={() => onNavigate(`/secret/${item.accessCode}`)}
+                className="flex min-h-[48px] w-full items-center justify-between py-2 text-left text-sm text-[#2E241E] hover:text-[#6187A1]"
+              >
+                <span>{item.recipientName ? `Note for ${item.recipientName}` : 'Secret note'}</span>
+                <span className="text-xs text-[#6B5B51]">
+                  {new Date(item.createdAt).toLocaleDateString()}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

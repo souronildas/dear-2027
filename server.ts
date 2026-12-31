@@ -28,27 +28,53 @@ async function startServer() {
     }),
   );
 
-  // CORS configuration
+  // CORS configuration: allow same-origin, localhost, AI Studio *.run.app hosts, and configured CORS_ORIGIN entries
   const allowedOrigins = (process.env.CORS_ORIGIN || '')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
 
-  app.use(
-    cors({
-      origin: (origin, callback) => {
-        if (!origin || allowedOrigins.length === 0 || allowedOrigins.includes(origin)) {
-          callback(null, true);
-          return;
-        }
-        callback(null, false);
-      },
-      methods: ['GET', 'POST', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization'],
-    }),
-  );
+  const isAllowedOrigin = (origin?: string): boolean => {
+    if (!origin) return true;
+    if (allowedOrigins.includes(origin)) return true;
+    try {
+      const parsed = new URL(origin);
+      if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') return true;
+      if (parsed.hostname.endsWith('.run.app')) return true;
+    } catch {
+      return false;
+    }
+    return allowedOrigins.length === 0;
+  };
+
+  const corsOptions: cors.CorsOptions = {
+    origin: (origin, callback) => {
+      callback(null, isAllowedOrigin(origin));
+    },
+    methods: ['GET', 'POST', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+    optionsSuccessStatus: 204,
+  };
+
+  app.use('/api', cors(corsOptions));
+  app.options('/api/*', cors(corsOptions));
 
   app.use(express.json({ limit: '64kb' }));
+
+  // Clean message for malformed JSON request payloads
+  app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (
+      err instanceof SyntaxError &&
+      typeof err === 'object' &&
+      err !== null &&
+      'status' in err &&
+      (err as { status?: number }).status === 400
+    ) {
+      res.status(400).json({ error: 'Invalid request format. Please refresh the page and try again.' });
+      return;
+    }
+    next(err);
+  });
 
   // API routes
   app.use('/api', apiRouter);

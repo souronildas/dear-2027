@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { motion } from 'framer-motion';
 import { Check, Copy, Download, Feather, Loader2, Lock } from 'lucide-react';
 import type { User } from 'firebase/auth';
@@ -9,7 +9,28 @@ import {
 } from '../services/sanctuaryApi.ts';
 import { logOut, signInWithGoogle } from '../lib/firebase.ts';
 import { AntiqueBookSheet } from '../components/AntiqueBookSheet.tsx';
+import {
+  readLocalJson,
+  removeLocalKey,
+  STORAGE_KEYS,
+  writeLocalJson,
+} from '../utils/storage.ts';
 import type { FutureLetterRecord } from '../types/index.ts';
+
+interface LocalLetterSummary {
+  token: string;
+  name: string;
+  openDate: string;
+  createdAt: string;
+}
+
+interface FutureDraft {
+  name?: string;
+  hopes?: string;
+  goals?: string;
+  promise?: string;
+  openDate?: string;
+}
 
 interface FutureLetterPageProps {
   tokenParam: string | null;
@@ -56,22 +77,34 @@ export function FutureLetterPage({
   user,
   onNavigate,
 }: FutureLetterPageProps) {
-  const [name, setName] = useState(defaultName);
-  const [hopes, setHopes] = useState('');
-  const [goals, setGoals] = useState('');
-  const [promise, setPromise] = useState('');
-  const [openDate, setOpenDate] = useState('');
+  const initialDraft = readLocalJson<FutureDraft>(STORAGE_KEYS.futureDraft, {});
+  const [name, setName] = useState(initialDraft.name || defaultName);
+  const [hopes, setHopes] = useState(initialDraft.hopes || '');
+  const [goals, setGoals] = useState(initialDraft.goals || '');
+  const [promise, setPromise] = useState(initialDraft.promise || '');
+  const [openDate, setOpenDate] = useState(initialDraft.openDate || '');
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [createdLetter, setCreatedLetter] = useState<FutureLetterRecord | null>(null);
   const [copied, setCopied] = useState(false);
+  const [localHistory, setLocalHistory] = useState<LocalLetterSummary[]>(() =>
+    readLocalJson<LocalLetterSummary[]>(STORAGE_KEYS.futureHistory, []),
+  );
+  const submittingRef = useRef(false);
 
   const [loadedLetter, setLoadedLetter] = useState<FutureLetterRecord | null>(null);
   const [loadingToken, setLoadingToken] = useState(false);
   const [openEarly, setOpenEarly] = useState(false);
   const [myLetters, setMyLetters] = useState<FutureLetterRecord[]>([]);
   const [loadingMine, setLoadingMine] = useState(false);
+
+  // Auto-save unsent draft locally so refreshing never wipes a visitor's writing
+  useEffect(() => {
+    if (tokenParam || createdLetter) return;
+    if (!name && !hopes && !goals && !promise && !openDate) return;
+    writeLocalJson(STORAGE_KEYS.futureDraft, { name, hopes, goals, promise, openDate });
+  }, [name, hopes, goals, promise, openDate, tokenParam, createdLetter]);
 
   useEffect(() => {
     if (!tokenParam) {
@@ -115,12 +148,14 @@ export function FutureLetterPage({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
     setError(null);
     if (!name.trim() || hopes.trim().length < 5 || goals.trim().length < 5 || promise.trim().length < 5) {
       setError('Please share your name and a few thoughtful words in each field.');
       return;
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       const saved = await createFutureLetter({
@@ -130,10 +165,23 @@ export function FutureLetterPage({
         promise: promise.trim(),
         openDate: openDate.trim(),
       });
+      removeLocalKey(STORAGE_KEYS.futureDraft);
+      const nextEntry: LocalLetterSummary = {
+        token: saved.token,
+        name: saved.name,
+        openDate: saved.openDate || '',
+        createdAt: new Date().toISOString(),
+      };
+      setLocalHistory((prev) => {
+        const updated = [nextEntry, ...prev.filter((item) => item.token !== saved.token)].slice(0, 15);
+        writeLocalJson(STORAGE_KEYS.futureHistory, updated);
+        return updated;
+      });
       setCreatedLetter(saved);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to seal your letter right now.');
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -351,6 +399,8 @@ export function FutureLetterPage({
               setHopes('');
               setGoals('');
               setPromise('');
+              setOpenDate('');
+              removeLocalKey(STORAGE_KEYS.futureDraft);
             }}
             className="mt-8 min-h-[44px] text-sm text-[#6B5B51] hover:text-[#2E241E]"
           >
@@ -474,6 +524,31 @@ export function FutureLetterPage({
           </button>
         </div>
       </form>
+
+      {/* Private letters saved on this device */}
+      {localHistory.length > 0 && (
+        <div className="mt-10 border-t border-[#6E5A44]/12 pt-7">
+          <h2 className="font-display text-xl text-[#2E241E]">Your sealed letters on this device</h2>
+          <p className="mt-1 text-xs text-[#6B5B51]">
+            Saved links so you can revisit them anytime from this browser.
+          </p>
+          <div className="mt-3 divide-y divide-[#6E5A44]/12">
+            {localHistory.map((item) => (
+              <button
+                key={item.token}
+                type="button"
+                onClick={() => onNavigate(`/future-letter/${item.token}`)}
+                className="flex min-h-[48px] w-full items-center justify-between py-2 text-left text-sm text-[#2E241E] hover:text-[#C27364]"
+              >
+                <span>Letter for {item.name}</span>
+                <span className="text-xs text-[#6B5B51]">
+                  {item.openDate ? `Opens ${item.openDate}` : new Date(item.createdAt).toLocaleDateString()}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Optional Google sync */}
       <div className="mt-10 border-t border-[#6E5A44]/12 pt-7">

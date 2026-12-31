@@ -17,24 +17,43 @@ import { SecretsPage } from './pages/SecretsPage.tsx';
 import { JourneysPage } from './pages/JourneysPage.tsx';
 import { MidnightPage } from './pages/MidnightPage.tsx';
 import { MemoryCardPage } from './pages/MemoryCardPage.tsx';
+import {
+  readLocalJson,
+  STORAGE_KEYS,
+  writeLocalJson,
+  type StorageResult,
+} from './utils/storage.ts';
 import type { JourneyKey, ReflectionNotes } from './types/index.ts';
 
-const REFLECTION_STORAGE_KEY = 'dear2027_private_reflection_v1';
+const VALID_JOURNEY_KEYS: JourneyKey[] = [
+  'peaceful',
+  'ambitious',
+  'love',
+  'adventure',
+  'learning',
+  'fresh-start',
+];
 
 function loadPrivateReflection(): ReflectionNotes {
-  try {
-    const raw = window.localStorage.getItem(REFLECTION_STORAGE_KEY);
-    if (!raw) return { beautiful: '', learned: '', leaveBehind: '', hopeFor2027: '' };
-    const parsed = JSON.parse(raw) as Partial<ReflectionNotes>;
-    return {
-      beautiful: typeof parsed.beautiful === 'string' ? parsed.beautiful : '',
-      learned: typeof parsed.learned === 'string' ? parsed.learned : '',
-      leaveBehind: typeof parsed.leaveBehind === 'string' ? parsed.leaveBehind : '',
-      hopeFor2027: typeof parsed.hopeFor2027 === 'string' ? parsed.hopeFor2027 : '',
-    };
-  } catch {
-    return { beautiful: '', learned: '', leaveBehind: '', hopeFor2027: '' };
-  }
+  const parsed = readLocalJson<Partial<ReflectionNotes>>(STORAGE_KEYS.reflection, {});
+  return {
+    beautiful: typeof parsed.beautiful === 'string' ? parsed.beautiful : '',
+    learned: typeof parsed.learned === 'string' ? parsed.learned : '',
+    leaveBehind: typeof parsed.leaveBehind === 'string' ? parsed.leaveBehind : '',
+    hopeFor2027: typeof parsed.hopeFor2027 === 'string' ? parsed.hopeFor2027 : '',
+  };
+}
+
+function loadSavedJourney(): JourneyKey {
+  const stored = readLocalJson<{ journeyKey?: string }>(STORAGE_KEYS.journey, {});
+  return stored.journeyKey && VALID_JOURNEY_KEYS.includes(stored.journeyKey as JourneyKey)
+    ? (stored.journeyKey as JourneyKey)
+    : 'peaceful';
+}
+
+function loadLastWish(): string {
+  const stored = readLocalJson<{ text?: string }>(STORAGE_KEYS.lastWish, {});
+  return typeof stored.text === 'string' ? stored.text : '';
 }
 
 function Dear2027App() {
@@ -43,8 +62,8 @@ function Dear2027App() {
   const [user, setUser] = useState<User | null>(null);
 
   const [reflectionNotes, setReflectionNotes] = useState<ReflectionNotes>(loadPrivateReflection);
-  const [selectedJourney, setSelectedJourney] = useState<JourneyKey>('peaceful');
-  const [savedWish, setSavedWish] = useState('');
+  const [selectedJourney, setSelectedJourney] = useState<JourneyKey>(loadSavedJourney);
+  const [savedWish, setSavedWish] = useState<string>(loadLastWish);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
@@ -53,11 +72,20 @@ function Dear2027App() {
     return unsubscribe;
   }, []);
 
-  const handleReflectionChange = (next: ReflectionNotes) => {
+  const handleReflectionChange = (next: ReflectionNotes): StorageResult => {
     setReflectionNotes(next);
-    try {
-      window.localStorage.setItem(REFLECTION_STORAGE_KEY, JSON.stringify(next));
-    } catch {}
+    return writeLocalJson(STORAGE_KEYS.reflection, next);
+  };
+
+  const handleSelectJourney = (key: JourneyKey) => {
+    setSelectedJourney(key);
+    const existing = readLocalJson<Record<string, unknown>>(STORAGE_KEYS.journey, {});
+    writeLocalJson(STORAGE_KEYS.journey, { ...existing, journeyKey: key });
+  };
+
+  const handleWishSaved = (wishText: string) => {
+    setSavedWish(wishText);
+    writeLocalJson(STORAGE_KEYS.lastWish, { text: wishText });
   };
 
   const defaultName = route.recipientName || user?.displayName || '';
@@ -124,7 +152,7 @@ function Dear2027App() {
               {route.path === '/constellation' && (
                 <ConstellationPage
                   defaultName={defaultName}
-                  onWishSaved={(w) => setSavedWish(w)}
+                  onWishSaved={handleWishSaved}
                 />
               )}
 
@@ -141,7 +169,7 @@ function Dear2027App() {
                   selectedJourney={selectedJourney}
                   visitorName={defaultName}
                   personalWish={savedWish}
-                  onSelectJourney={setSelectedJourney}
+                  onSelectJourney={handleSelectJourney}
                   onNavigate={navigate}
                 />
               )}
@@ -159,7 +187,7 @@ function Dear2027App() {
                   defaultName={defaultName}
                   selectedJourney={selectedJourney}
                   defaultWish={savedWish || reflectionNotes.hopeFor2027}
-                  onSelectJourney={setSelectedJourney}
+                  onSelectJourney={handleSelectJourney}
                 />
               )}
             </motion.div>

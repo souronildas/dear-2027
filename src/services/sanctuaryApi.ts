@@ -26,14 +26,39 @@ import type {
 const API_BASE = '/api';
 
 async function postJson<T>(path: string, body: Record<string, unknown>): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  const payload = (await response.json().catch(() => ({}))) as { error?: string } & T;
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 15000);
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('The request timed out. Please check your connection and try again.');
+    }
+    throw new Error('Could not reach the server. Please check your internet connection and try again.');
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
+
+  const contentType = response.headers.get('content-type') || '';
+  const payload = contentType.includes('application/json')
+    ? ((await response.json().catch(() => ({}))) as { error?: string } & T)
+    : ({} as { error?: string } & T);
+
   if (!response.ok) {
-    throw new Error(payload.error || 'Unable to process your request right now.');
+    throw new Error(
+      payload.error ||
+        (response.status === 429
+          ? 'Please pause a moment before saving again.'
+          : 'Unable to save right now. Please try again.'),
+    );
   }
   return payload;
 }
@@ -84,7 +109,7 @@ export async function fetchWishCount(): Promise<number> {
 }
 
 export async function fetchWishesPage(
-  pageSize = 18,
+  pageSize = 60,
   cursor: QueryDocumentSnapshot<DocumentData> | null = null,
 ): Promise<WishPageResult> {
   const path = 'wishes';

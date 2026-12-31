@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Copy, Download, Share2 } from 'lucide-react';
 import { IMAGE_ASSETS, JOURNEYS } from '../data/content.ts';
+import { readLocalJson, STORAGE_KEYS, writeLocalJson } from '../utils/storage.ts';
 import type { JourneyKey } from '../types/index.ts';
 
 interface MemoryCardPageProps {
@@ -165,15 +166,51 @@ export function MemoryCardPage({
   defaultWish,
   onSelectJourney,
 }: MemoryCardPageProps) {
-  const [name, setName] = useState(defaultName || '');
-  const [wish, setWish] = useState(
-    defaultWish || 'May 2027 bring quiet courage, warm mornings, and stories worth keeping.',
+  const initialDraft = readLocalJson<{
+    name?: string;
+    wish?: string;
+    format?: CardFormat;
+    backdropKey?: BackdropKey;
+    illustrationKey?: IllustrationKey;
+  }>(STORAGE_KEYS.memoryDraft, {});
+
+  const [name, setName] = useState(
+    typeof initialDraft.name === 'string' && initialDraft.name ? initialDraft.name : defaultName || '',
   );
-  const [format, setFormat] = useState<CardFormat>('story');
-  const [backdropKey, setBackdropKey] = useState<BackdropKey>('cream');
-  const [illustrationKey, setIllustrationKey] = useState<IllustrationKey>('garden');
+  const [wish, setWish] = useState(
+    typeof initialDraft.wish === 'string' && initialDraft.wish
+      ? initialDraft.wish
+      : defaultWish || 'May 2027 bring quiet courage, warm mornings, and stories worth keeping.',
+  );
+  const [format, setFormat] = useState<CardFormat>(
+    initialDraft.format === 'post' || initialDraft.format === 'story' ? initialDraft.format : 'story',
+  );
+  const [backdropKey, setBackdropKey] = useState<BackdropKey>(
+    BACKDROPS.some((b) => b.key === initialDraft.backdropKey)
+      ? (initialDraft.backdropKey as BackdropKey)
+      : 'cream',
+  );
+  const [illustrationKey, setIllustrationKey] = useState<IllustrationKey>(
+    ILLUSTRATIONS.some((i) => i.key === initialDraft.illustrationKey)
+      ? (initialDraft.illustrationKey as IllustrationKey)
+      : 'garden',
+  );
   const [copied, setCopied] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [errorNotice, setErrorNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    const result = writeLocalJson(STORAGE_KEYS.memoryDraft, {
+      name,
+      wish,
+      format,
+      backdropKey,
+      illustrationKey,
+    });
+    if (!result.ok) {
+      setErrorNotice(result.error);
+    }
+  }, [name, wish, format, backdropKey, illustrationKey]);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const loadedImagesRef = useRef<Record<string, HTMLImageElement | null>>({});
@@ -356,21 +393,39 @@ export function MemoryCardPage({
   }, [drawCard]);
 
   const handleDownload = () => {
+    setErrorNotice(null);
+    setNotice(null);
     const canvas = canvasRef.current;
-    if (!canvas) return;
-    const url = canvas.toDataURL('image/png');
-    const link = document.createElement('a');
-    link.href = url;
-    const slug = (name.trim() || '2027').toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    link.download = `dear-2027-${slug}-${format}.png`;
-    link.click();
-    setNotice('Your keepsake PNG memory card has been downloaded.');
-    window.setTimeout(() => setNotice(null), 2800);
+    if (!canvas) {
+      setErrorNotice('Your card preview is still loading. Please try again in a moment.');
+      return;
+    }
+    try {
+      const url = canvas.toDataURL('image/png');
+      if (!url || !url.startsWith('data:image/png')) {
+        throw new Error('Export failed');
+      }
+      const link = document.createElement('a');
+      link.href = url;
+      const slug = (name.trim() || '2027').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      link.download = `dear-2027-${slug}-${format}.png`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setNotice('Your keepsake PNG memory card has been downloaded.');
+      window.setTimeout(() => setNotice(null), 2800);
+    } catch {
+      setErrorNotice('Unable to export this card as PNG in your browser. Try switching to Text Only illustration or taking a screenshot.');
+    }
   };
 
   const handleShare = async () => {
+    setErrorNotice(null);
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas) {
+      setErrorNotice('Your card preview is still loading. Please try again in a moment.');
+      return;
+    }
     const shareUrl = `${window.location.origin}${name.trim() ? `/?to=${encodeURIComponent(name.trim())}` : ''}`;
 
     try {
@@ -399,7 +454,10 @@ export function MemoryCardPage({
       await navigator.clipboard.writeText(shareUrl);
       setNotice('Share link copied! Download the PNG above to share anywhere.');
       window.setTimeout(() => setNotice(null), 3200);
-    } catch {}
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      setErrorNotice('Unable to share automatically. Please download the PNG or copy the link instead.');
+    }
   };
 
   const handleCopySite = async () => {
@@ -595,7 +653,12 @@ export function MemoryCardPage({
             </div>
           </div>
 
-          {notice && <p className="text-sm font-medium text-[#4F6D48]">{notice}</p>}
+          {errorNotice && (
+            <p role="alert" className="rounded-xl border border-[#C27364]/40 bg-[#F4E1DC] px-4 py-2.5 text-sm text-[#7D3A2D]">
+              {errorNotice}
+            </p>
+          )}
+          {notice && !errorNotice && <p className="text-sm font-medium text-[#4F6D48]">{notice}</p>}
         </div>
 
         <div className="flex justify-center lg:col-span-7">

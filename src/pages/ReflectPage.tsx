@@ -2,11 +2,12 @@ import { useState } from 'react';
 import { motion } from 'framer-motion';
 import { ArrowRight, Check, Lock } from 'lucide-react';
 import { IMAGE_ASSETS } from '../data/content.ts';
+import type { StorageResult } from '../utils/storage.ts';
 import type { ReflectionNotes } from '../types/index.ts';
 
 interface ReflectPageProps {
   notes: ReflectionNotes;
-  onChangeNotes: (next: ReflectionNotes) => void;
+  onChangeNotes: (next: ReflectionNotes) => StorageResult;
   onContinue: () => void;
 }
 
@@ -44,10 +45,31 @@ const PROMPTS: {
 
 export function ReflectPage({ notes, onChangeNotes, onContinue }: ReflectPageProps) {
   const [savedNotice, setSavedNotice] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const handleFieldChange = (key: keyof ReflectionNotes, value: string) => {
+    setSavedNotice(false);
+    const result = onChangeNotes({ ...notes, [key]: value });
+    if (!result.ok) {
+      setSaveError(result.error);
+    } else {
+      setSaveError(null);
+    }
+  };
 
   const handleSave = () => {
-    onChangeNotes({ ...notes });
-    setSavedNotice(true);
+    if (saving) return;
+    setSaving(true);
+    setSaveError(null);
+    setSavedNotice(false);
+    const result = onChangeNotes({ ...notes });
+    if (result.ok) {
+      setSavedNotice(true);
+    } else {
+      setSaveError(result.error);
+    }
+    setSaving(false);
   };
 
   return (
@@ -96,10 +118,7 @@ export function ReflectPage({ notes, onChangeNotes, onContinue }: ReflectPagePro
                 rows={3}
                 maxLength={500}
                 value={notes[prompt.key]}
-                onChange={(e) => {
-                  setSavedNotice(false);
-                  onChangeNotes({ ...notes, [prompt.key]: e.target.value });
-                }}
+                onChange={(e) => handleFieldChange(prompt.key, e.target.value)}
                 placeholder={prompt.placeholder}
                 className="w-full resize-none rounded-xl border border-[#C5B8DC]/50 bg-[#FAF4E8]/70 px-4 py-3 text-base leading-relaxed text-[#2E241E] placeholder:text-[#6B5B51]/55 focus:border-[#7B6C9E] focus:bg-[#FFFDF8]"
               />
@@ -109,12 +128,21 @@ export function ReflectPage({ notes, onChangeNotes, onContinue }: ReflectPagePro
           <div className="flex items-start gap-2 pt-1 text-xs leading-relaxed text-[#6B5B51]">
             <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#7B6C9E]" />
             <span>
-              Your personal reflections are completely private and stay only on your device — never published or shared.
+              Your personal reflections are completely private and stay only on this device — never published or shared.
             </span>
           </div>
         </div>
 
-        {savedNotice && (
+        {saveError && (
+          <p
+            role="alert"
+            className="mt-5 rounded-2xl border border-[#C27364]/40 bg-[#F4E1DC] px-5 py-3.5 text-sm text-[#7D3A2D]"
+          >
+            {saveError}
+          </p>
+        )}
+
+        {savedNotice && !saveError && (
           <motion.div
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
@@ -122,7 +150,7 @@ export function ReflectPage({ notes, onChangeNotes, onContinue }: ReflectPagePro
           >
             <span className="inline-flex items-center gap-2 font-medium">
               <Check className="h-4 w-4" />
-              Saved quietly on your device.
+              Saved quietly on this device.
             </span>
             <button
               type="button"
@@ -146,10 +174,11 @@ export function ReflectPage({ notes, onChangeNotes, onContinue }: ReflectPagePro
 
           <button
             type="button"
+            disabled={saving}
             onClick={handleSave}
-            className="inline-flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full bg-[#7B6C9E] px-8 py-3 text-base font-semibold text-[#FFFDF8] shadow-[0_10px_24px_rgba(123,108,158,0.24)] transition-colors hover:bg-[#66588A] sm:w-auto"
+            className="inline-flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full bg-[#7B6C9E] px-8 py-3 text-base font-semibold text-[#FFFDF8] shadow-[0_10px_24px_rgba(123,108,158,0.24)] transition-colors hover:bg-[#66588A] disabled:opacity-60 sm:w-auto"
           >
-            Save My Reflection
+            {saving ? 'Saving...' : 'Save My Reflection'}
             <ArrowRight className="h-4 w-4" />
           </button>
         </div>
