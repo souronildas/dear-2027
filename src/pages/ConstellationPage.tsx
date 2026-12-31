@@ -39,16 +39,18 @@ export function ConstellationPage({ defaultName, onWishSaved }: ConstellationPag
     setLoading(true);
     setLoadError(null);
     try {
-      const [page, count] = await Promise.all([
-        fetchWishesPage(PAGE_SIZE, null),
-        fetchWishCount(),
-      ]);
+      const page = await fetchWishesPage(PAGE_SIZE, null);
       setWishes(page.wishes);
       setCursor(page.lastCursor);
       setHasMore(page.hasMore);
-      setTotalCount(count);
-    } catch {
-      setLoadError('Unable to load the constellation right now. Please try again in a moment.');
+      const count = await fetchWishCount().catch(() => page.wishes.length);
+      setTotalCount(Math.max(count, page.wishes.length));
+    } catch (err) {
+      setLoadError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to load the constellation right now. Please try again in a moment.',
+      );
     } finally {
       setLoading(false);
     }

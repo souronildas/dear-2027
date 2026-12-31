@@ -1,13 +1,41 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
+import {
+  getFirestore,
+  initializeFirestore,
+  memoryLocalCache,
+  type Firestore,
+} from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+function createFirestoreClient(): Firestore {
+  try {
+    // Auto-detect long polling and use in-memory cache for reliable iframe / mobile proxy behavior
+    return initializeFirestore(
+      app,
+      {
+        experimentalAutoDetectLongPolling: true,
+        localCache: memoryLocalCache(),
+        ignoreUndefinedProperties: true,
+      },
+      firebaseConfig.firestoreDatabaseId,
+    );
+  } catch {
+    // Fallback if Firestore was already initialized in this JS context
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db = createFirestoreClient();
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+export const firestoreRestConfig = {
+  projectId: firebaseConfig.projectId,
+  databaseId: firebaseConfig.firestoreDatabaseId,
+  apiKey: firebaseConfig.apiKey,
+};
 
 export enum OperationType {
   CREATE = 'create',
@@ -18,11 +46,24 @@ export enum OperationType {
   WRITE = 'write',
 }
 
+export function getFirestoreErrorCode(error: unknown): string {
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === 'string' && code.trim()) return code.trim();
+  }
+  return 'unknown';
+}
+
+function getSafeDiagnosticText(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error);
+  return raw
+    .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[redacted-email]')
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[redacted-key]')
+    .slice(0, 180);
+}
+
 function getFriendlyFirestoreMessage(error: unknown, operationType: OperationType): string {
-  const code =
-    typeof error === 'object' && error !== null && 'code' in error
-      ? String((error as { code?: unknown }).code || '')
-      : '';
+  const code = getFirestoreErrorCode(error);
   const raw = error instanceof Error ? error.message : String(error);
 
   if (code === 'permission-denied' || raw.includes('insufficient permissions')) {
@@ -33,7 +74,8 @@ function getFriendlyFirestoreMessage(error: unknown, operationType: OperationTyp
   if (
     code === 'unavailable' ||
     raw.toLowerCase().includes('offline') ||
-    raw.toLowerCase().includes('network')
+    raw.toLowerCase().includes('network') ||
+    raw.toLowerCase().includes('fetch')
   ) {
     return 'You appear to be offline or the database could not be reached. Please check your connection and try again.';
   }
@@ -46,11 +88,11 @@ function getFriendlyFirestoreMessage(error: unknown, operationType: OperationTyp
   if (code === 'invalid-argument') {
     return 'Some of the entered details could not be saved. Please review your text and try again.';
   }
-  return 'We could not save this right now. Please check your connection and try again.';
+  return 'We could not complete this request right now. Please check your connection and try again.';
 }
 
 /**
- * Logs only non-PII diagnostic context and throws a clean user-safe error message.
+ * Logs only redacted, non-PII diagnostic context and throws a clean user-safe error message.
  * Never exposes emails, user IDs, provider details, or API keys.
  */
 export function handleFirestoreError(
@@ -58,11 +100,15 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null,
 ): never {
-  const code =
-    typeof error === 'object' && error !== null && 'code' in error
-      ? String((error as { code?: unknown }).code || 'unknown')
-      : 'unknown';
-  console.error('Database operation failed:', { operationType, code, hasPath: Boolean(path) });
+  const code = getFirestoreErrorCode(error);
+  const name = error instanceof Error ? error.name : typeof error;
+  console.error('Database operation failed:', {
+    operationType,
+    code,
+    name,
+    detail: getSafeDiagnosticText(error),
+    hasPath: Boolean(path),
+  });
   throw new Error(getFriendlyFirestoreMessage(error, operationType));
 }
 

@@ -13,7 +13,14 @@ import {
   type DocumentData,
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase.ts';
+import {
+  auth,
+  db,
+  firestoreRestConfig,
+  getFirestoreErrorCode,
+  handleFirestoreError,
+  OperationType,
+} from '../lib/firebase.ts';
 import type {
   ConstellationTheme,
   FutureLetterRecord,
@@ -24,6 +31,7 @@ import type {
 } from '../types/index.ts';
 
 const API_BASE = '/api';
+const FIRESTORE_REST_BASE = `https://firestore.googleapis.com/v1/projects/${firestoreRestConfig.projectId}/databases/${firestoreRestConfig.databaseId}/documents`;
 
 async function postJson<T>(path: string, body: Record<string, unknown>): Promise<T> {
   const controller = new AbortController();
@@ -66,11 +74,100 @@ async function postJson<T>(path: string, body: Record<string, unknown>): Promise
 function toDate(value: unknown): Date | null {
   if (!value) return null;
   if (value instanceof Date) return value;
+  if (typeof value === 'string') {
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
   if (typeof value === 'object' && value !== null && 'toDate' in value) {
     const fn = (value as { toDate?: () => Date }).toDate;
     if (typeof fn === 'function') return fn();
   }
   return null;
+}
+
+function isTransportOrUnknownError(error: unknown): boolean {
+  const code = getFirestoreErrorCode(error);
+  return code === 'unknown' || code === 'unavailable' || code === 'deadline-exceeded' || code === 'internal';
+}
+
+interface FirestoreRestValue {
+  stringValue?: string;
+  booleanValue?: boolean;
+  integerValue?: string;
+  doubleValue?: number;
+  timestampValue?: string;
+  nullValue?: null;
+}
+
+interface FirestoreRestDocument {
+  name?: string;
+  fields?: Record<string, FirestoreRestValue>;
+}
+
+function unwrapRestValue(val?: FirestoreRestValue): unknown {
+  if (!val) return undefined;
+  if ('stringValue' in val) return val.stringValue;
+  if ('booleanValue' in val) return val.booleanValue;
+  if ('doubleValue' in val) return val.doubleValue;
+  if ('integerValue' in val) return Number(val.integerValue);
+  if ('timestampValue' in val) return val.timestampValue;
+  if ('nullValue' in val) return null;
+  return undefined;
+}
+
+function unwrapRestDoc(docObj: FirestoreRestDocument): { id: string; data: Record<string, unknown> } {
+  const fullName = docObj.name || '';
+  const id = fullName.split('/').pop() || '';
+  const data: Record<string, unknown> = {};
+  if (docObj.fields) {
+    for (const [key, val] of Object.entries(docObj.fields)) {
+      data[key] = unwrapRestValue(val);
+    }
+  }
+  return { id, data };
+}
+
+async function restGetDocument(collectionName: string, docId: string): Promise<{ id: string; data: Record<string, unknown> } | null> {
+  const url = `${FIRESTORE_REST_BASE}/${encodeURIComponent(collectionName)}/${encodeURIComponent(docId)}?key=${encodeURIComponent(firestoreRestConfig.apiKey)}`;
+  const res = await fetch(url, { method: 'GET' });
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    throw new Error(`REST get failed with HTTP ${res.status}`);
+  }
+  const json = (await res.json()) as FirestoreRestDocument;
+  return unwrapRestDoc(json);
+}
+
+async function restListPublicWishes(pageSize: number): Promise<WishRecord[]> {
+  const url = `${FIRESTORE_REST_BASE}:runQuery?key=${encodeURIComponent(firestoreRestConfig.apiKey)}`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      structuredQuery: {
+        from: [{ collectionId: 'wishes' }],
+        where: {
+          fieldFilter: {
+            field: { fieldPath: 'isPublic' },
+            op: 'EQUAL',
+            value: { booleanValue: true },
+          },
+        },
+        limit: pageSize,
+      },
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`REST query failed with HTTP ${res.status}`);
+  }
+  const rows = (await res.json()) as { document?: FirestoreRestDocument }[];
+  return rows
+    .filter((r): r is { document: FirestoreRestDocument } => Boolean(r.document))
+    .map((r) => {
+      const { id, data } = unwrapRestDoc(r.document);
+      return mapWish(id, data);
+    })
+    .sort((a, b) => (b.createdAt?.getTime() || 0) - (a.createdAt?.getTime() || 0));
 }
 
 function mapWish(id: string, data: DocumentData): WishRecord {
@@ -104,7 +201,13 @@ export async function fetchWishCount(): Promise<number> {
     const snap = await getCountFromServer(q);
     return snap.data().count;
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
+    if (isTransportOrUnknownError(error)) {
+      try {
+        const list = await restListPublicWishes(200);
+        return list.length;
+      } catch {}
+    }
+    throw error;
   }
 }
 
@@ -136,6 +239,12 @@ export async function fetchWishesPage(
       hasMore: snapshot.docs.length === pageSize,
     };
   } catch (error) {
+    if (!cursor && isTransportOrUnknownError(error)) {
+      try {
+        const wishes = await restListPublicWishes(pageSize);
+        return { wishes, lastCursor: null, hasMore: false };
+      } catch {}
+    }
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
@@ -232,6 +341,20 @@ export async function createFutureLetter(input: {
   }
 }
 
+function mapFutureLetter(id: string, data: Record<string, unknown>): FutureLetterRecord {
+  return {
+    token: id,
+    name: String(data.name || ''),
+    hopes: String(data.hopes || ''),
+    goals: String(data.goals || ''),
+    promise: String(data.promise || ''),
+    openDate: typeof data.openDate === 'string' ? data.openDate : '',
+    tokenHash: String(data.tokenHash || id),
+    authorUid: typeof data.authorUid === 'string' ? data.authorUid : null,
+    createdAt: toDate(data.createdAt),
+  };
+}
+
 export async function fetchFutureLetterByToken(token: string): Promise<FutureLetterRecord | null> {
   const trimmed = token.trim();
   if (!/^[a-zA-Z0-9_-]{24,64}$/.test(trimmed)) return null;
@@ -239,19 +362,14 @@ export async function fetchFutureLetterByToken(token: string): Promise<FutureLet
   try {
     const snap = await getDoc(doc(db, 'future_letters', trimmed));
     if (!snap.exists()) return null;
-    const data = snap.data();
-    return {
-      token: snap.id,
-      name: String(data.name || ''),
-      hopes: String(data.hopes || ''),
-      goals: String(data.goals || ''),
-      promise: String(data.promise || ''),
-      openDate: typeof data.openDate === 'string' ? data.openDate : '',
-      tokenHash: String(data.tokenHash || snap.id),
-      authorUid: typeof data.authorUid === 'string' ? data.authorUid : null,
-      createdAt: toDate(data.createdAt),
-    };
+    return mapFutureLetter(snap.id, snap.data());
   } catch (error) {
+    if (isTransportOrUnknownError(error)) {
+      try {
+        const restDoc = await restGetDocument('future_letters', trimmed);
+        return restDoc ? mapFutureLetter(restDoc.id, restDoc.data) : null;
+      } catch {}
+    }
     handleFirestoreError(error, OperationType.GET, path);
   }
 }
@@ -266,20 +384,7 @@ export async function fetchMyFutureLetters(uid: string): Promise<FutureLetterRec
     );
     const snap = await getDocs(q);
     return snap.docs
-      .map((d) => {
-        const data = d.data();
-        return {
-          token: d.id,
-          name: String(data.name || ''),
-          hopes: String(data.hopes || ''),
-          goals: String(data.goals || ''),
-          promise: String(data.promise || ''),
-          openDate: typeof data.openDate === 'string' ? data.openDate : '',
-          tokenHash: String(data.tokenHash || d.id),
-          authorUid: typeof data.authorUid === 'string' ? data.authorUid : null,
-          createdAt: toDate(data.createdAt),
-        };
-      })
+      .map((d) => mapFutureLetter(d.id, d.data()))
       .sort((a, b) => (b.createdAt?.getTime() || 0) - (a.createdAt?.getTime() || 0));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
@@ -324,6 +429,17 @@ export async function createSecretMessage(input: {
   }
 }
 
+function mapSecretMessage(id: string, data: Record<string, unknown>): SecretMessageRecord {
+  return {
+    accessCode: id,
+    senderName: String(data.senderName || 'Anonymous'),
+    recipientName: String(data.recipientName || ''),
+    isAnonymous: Boolean(data.isAnonymous),
+    message: String(data.message || ''),
+    createdAt: toDate(data.createdAt),
+  };
+}
+
 export async function fetchSecretMessageByCode(code: string): Promise<SecretMessageRecord | null> {
   const trimmed = code.trim();
   if (!/^[a-zA-Z0-9_-]{16,64}$/.test(trimmed)) return null;
@@ -331,16 +447,14 @@ export async function fetchSecretMessageByCode(code: string): Promise<SecretMess
   try {
     const snap = await getDoc(doc(db, 'secret_messages', trimmed));
     if (!snap.exists()) return null;
-    const data = snap.data();
-    return {
-      accessCode: snap.id,
-      senderName: String(data.senderName || 'Anonymous'),
-      recipientName: String(data.recipientName || ''),
-      isAnonymous: Boolean(data.isAnonymous),
-      message: String(data.message || ''),
-      createdAt: toDate(data.createdAt),
-    };
+    return mapSecretMessage(snap.id, snap.data());
   } catch (error) {
+    if (isTransportOrUnknownError(error)) {
+      try {
+        const restDoc = await restGetDocument('secret_messages', trimmed);
+        return restDoc ? mapSecretMessage(restDoc.id, restDoc.data) : null;
+      } catch {}
+    }
     handleFirestoreError(error, OperationType.GET, path);
   }
 }
